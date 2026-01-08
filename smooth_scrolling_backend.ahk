@@ -28,8 +28,13 @@ ScrollingActivate() {
     global remainderY := 0
     global snapState := 0
     global snapDeviation := 0.0
-    global cursorXMouseGetPos, cursorYMouseGetPos, windowUnderMouse, controlUnderMouse
+    global cursorXMouseGetPos, cursorYMouseGetPos, windowUnderMouse, controlUnderMouse, windowClassUnderMouse
     MouseGetPos(&cursorXMouseGetPos, &cursorYMouseGetPos, &windowUnderMouse, &controlUnderMouse, 3)
+    try {
+        windowClassUnderMouse := WinGetClass("ahk_id " windowUnderMouse)
+    } catch {
+        windowClassUnderMouse := ""
+    }
     SmoothingWindowsReset()
     SetTimer(TimerScroll, refreshInterval)
     SetTimer(TimerWheel, refreshInterval)
@@ -39,7 +44,7 @@ ScrollingActivate() {
 ScrollingDeactivate() {
     global active := 0
     SetTimer(TimerScroll, 0)
-    SetTimer(TimerWheel, 0) 
+    SetTimer(TimerWheel, 0)
 }
 
 ; Turn angle snapping on.
@@ -73,6 +78,7 @@ global cursorXMouseGetPos := 0
 global cursorYMouseGetPos := 0
 global windowUnderMouse := ""
 global controlUnderMouse := ""
+global windowClassUnderMouse := ""
 
 ; Texture
 global sensitivity := IniRead("config.ini", "Texture", "sensitivity")
@@ -99,7 +105,7 @@ global snapDeviation := 0.0
 ; Acceleration
 global accelerationOn := StrLower(IniRead("config.ini", "Acceleration", "accelerationOn")) = "true"
 accelerationBlend := IniRead("config.ini", "Acceleration", "accelerationBlend")
-accelerationScale := IniRead("config.ini", "Acceleration", "accelerationScale") 
+accelerationScale := IniRead("config.ini", "Acceleration", "accelerationScale")
 accelerationScale *= refreshInterval
 global accelerationP := accelerationBlend / accelerationScale
 global accelerationQ := accelerationBlend + 1
@@ -131,7 +137,11 @@ MouseHook(nCode, wParam, lParam)
     messageY         := NumGet(msllBuffer,  4,  "int")
     messageMouseData := NumGet(msllBuffer,  8, "uint")
     messageFlags     := NumGet(msllBuffer, 12, "uint")
-    
+
+    ; Ignore injected events (to prevent feedback loops when using mouse_event)
+    if (messageFlags & 0x1)
+        return DllCall("CallNextHookEx", "ptr", 0, "int", nCode, "ptr", wParam, "ptr", lParam)
+
     ; If user isn't pressing the hotkey, store cursor position for later
     if (not active) {
         global cursorX := messageX
@@ -171,6 +181,14 @@ RemoveMouseHook(ExitReason, ExitCode) {
 ; =============================================================================
 
 SendWheel(deltaH, deltaV) {
+    if (windowClassUnderMouse = "ApplicationFrameWindow" or windowClassUnderMouse = "Windows.UI.Core.CoreWindow") {
+        if (deltaV != 0)
+            DllCall("mouse_event", "uint", 0x0800, "int", 0, "int", 0, "uint", deltaV, "int", 0)
+        if (deltaH != 0)
+            DllCall("mouse_event", "uint", 0x1000, "int", 0, "int", 0, "uint", deltaH, "int", 0)
+        return
+    }
+
     lowOrderX := cursorXMouseGetPos & 0xFFFF
     highOrderY := cursorYMouseGetPos & 0xFFFF
     if (controlUnderMouse != "") {
@@ -187,6 +205,14 @@ SendWheel(deltaH, deltaV) {
 }
 
 SendWheelWithModifiers(deltaH, deltaV, shift, ctrl, alt) {
+    if (windowClassUnderMouse = "ApplicationFrameWindow" or windowClassUnderMouse = "Windows.UI.Core.CoreWindow") {
+        if (deltaV != 0)
+            DllCall("mouse_event", "uint", 0x0800, "int", 0, "int", 0, "uint", deltaV, "int", 0)
+        if (deltaH != 0)
+            DllCall("mouse_event", "uint", 0x1000, "int", 0, "int", 0, "uint", deltaH, "int", 0)
+        return
+    }
+
     lowOrderX := cursorXMouseGetPos & 0xFFFF
     highOrderY := cursorYMouseGetPos & 0xFFFF
     modifiers := 0x00
@@ -338,7 +364,7 @@ TimerScroll() {
     ; Apply sensitivity adjustment
     smoothedX *= sensitivity
     smoothedY *= sensitivity
-    
+
     ; Apply previous rounding errors, and save new rounding errors
     smoothedX += remainderX
     smoothedY += remainderY
@@ -350,4 +376,3 @@ TimerScroll() {
     ; Send wheel input
     SendWheel(roundedX, roundedY)
 }
-
