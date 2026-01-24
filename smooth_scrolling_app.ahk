@@ -1,7 +1,12 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Force
 #Include smooth_scrolling_backend.ahk
+#NoTrayIcon
 Persistent
+if not A_IsAdmin {
+    Run '*RunAs "' A_ScriptFullPath '"'
+ExitApp
+}
 
 ; =============================================================================
 ; READ CONFIG
@@ -9,6 +14,7 @@ Persistent
 
 hotkey1 := IniRead("config.ini", "Hotkeys", "hotkey1")
 hotkey2 := IniRead("config.ini", "Hotkeys", "hotkey2", "")
+stopKey := IniRead("config.ini", "Hotkeys", "stopKey", "")
 panicButton := IniRead("config.ini", "Hotkeys", "panicButton", "")
 mode := IniRead("config.ini", "Hotkeys", "mode")
 holdDuration := IniRead("config.ini", "Hotkeys", "holdDuration") + 0
@@ -21,6 +27,19 @@ if (panicButton != "")
     Hotkey(panicButton, PanicFunction)
 PanicFunction(_) {
     ExitApp()
+}
+
+; =============================================================================
+; STOP KEY
+; =============================================================================
+
+if (stopKey != "") {
+    HotIf IsSmoothScrollingActive
+    Hotkey(stopKey, StopFunction)
+    HotIf
+}
+StopFunction(_) {
+    ScrollingDeactivate()
 }
 
 ; =============================================================================
@@ -108,11 +127,11 @@ else if (mode = "ONE_KEY_MOMENTARY") {
         oneKeyMomentaryFlipFlop := true
         ScrollingActivate()
     }
-    
+
     OneKeyMomentaryUp(_) {
         global oneKeyMomentaryFlipFlop
         oneKeyMomentaryFlipFlop := false
-        ScrollingDeactivate() 
+        ScrollingDeactivate()
     }
 }
 
@@ -132,7 +151,7 @@ else if (mode = "ONE_KEY_TAP_TOGGLE") {
         oneKeyTapToggleKeyDown := true
         Send("{" hotkey1 " down}")
     }
-    
+
     OneKeyTapToggleDown(_) {
         global oneKeyTapToggleFlipFlop
         if (oneKeyTapToggleFlipFlop)
@@ -141,7 +160,7 @@ else if (mode = "ONE_KEY_TAP_TOGGLE") {
 
         SetTimer(OneKeyTapToggleTimer, -holdDuration)
     }
-    
+
     OneKeyTapToggleUp(_) {
         global oneKeyTapToggleFlipFlop, oneKeyTapToggleKeyDown
         oneKeyTapToggleFlipFlop := false
@@ -170,7 +189,7 @@ else if (mode = "ONE_KEY_HOLD_TOGGLE") {
 
     oneKeyHoldToggleFlipFlop := false
     oneKeyHoldToggleLock := true
-    
+
     OneKeyHoldToggleTimer() {
         ScrollingActivate()
     }
@@ -212,23 +231,24 @@ else if (mode = "ONE_KEY_HOLD_MOMENTARY") {
 
     oneKeyHoldMomentaryFlipFlop := false
     oneKeyHoldMomentaryTapped := true
-    
+
     OneKeyHoldMomentaryTimer() {
         global oneKeyHoldMomentaryTapped
         oneKeyHoldMomentaryTapped := false
+        ScrollingShowCursor()
     }
-    
+
     OneKeyHoldMomentaryDown(_) {
         global oneKeyHoldMomentaryFlipFlop, oneKeyHoldMomentaryTapped
         if (oneKeyHoldMomentaryFlipFlop)
             return  ; ignore autorepeats
         oneKeyHoldMomentaryFlipFlop := true
 
-        ScrollingActivate()
+        ScrollingActivate(false)
         oneKeyHoldMomentaryTapped := true
         SetTimer(OneKeyHoldMomentaryTimer, -holdDuration)
     }
-    
+
     OneKeyHoldMomentaryUp(_) {
         global oneKeyHoldMomentaryFlipFlop
         oneKeyHoldMomentaryFlipFlop := false
@@ -267,7 +287,7 @@ else if (mode = "TWO_KEY_TAP_TOGGLE") {
             Send("{" hotkey2 " down}")
         }
     }
-    
+
     TwoKeyTapToggleKey1Down(_) {
         global twoKeyTapToggleKey1FlipFlop, twoKeyTapToggleKey1State, twoKeyTapToggleTimedOut, twoKeyTapToggleLocked
         if (twoKeyTapToggleKey1FlipFlop)

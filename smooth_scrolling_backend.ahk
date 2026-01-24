@@ -2,6 +2,7 @@
 #SingleInstance Force
 Persistent
 CoordMode("Mouse", "Screen")
+SetTitleMatchMode(2)
 OnExit RemoveMouseHook
 
 ; =============================================================================
@@ -9,7 +10,7 @@ OnExit RemoveMouseHook
 ; =============================================================================
 
 ; Check if smooth scrolling is active.
-IsSmoothScrollingActive() {
+IsSmoothScrollingActive(_:="") {
     return active
 }
 
@@ -19,7 +20,7 @@ IsAngleSnapOn() {
 }
 
 ; Freeze the cursor and begin generating scroll inputs.
-ScrollingActivate() {
+ScrollingActivate(changeCursor := true) {
     global active := 1
     global accumulatorX := 0
     global accumulatorY := 0
@@ -28,18 +29,44 @@ ScrollingActivate() {
     global remainderY := 0
     global snapState := 0
     global snapDeviation := 0.0
-    global cursorXMouseGetPos, cursorYMouseGetPos, windowUnderMouse, controlUnderMouse
+    global cursorWasChanged := false
+    global cursorXMouseGetPos, cursorYMouseGetPos, windowUnderMouse, controlUnderMouse, windowClassUnderMouse, windowProcessUnderMouse
     MouseGetPos(&cursorXMouseGetPos, &cursorYMouseGetPos, &windowUnderMouse, &controlUnderMouse, 3)
+    try {
+        windowClassUnderMouse := WinGetClass("ahk_id " windowUnderMouse)
+        windowProcessUnderMouse := WinGetProcessName("ahk_id " windowUnderMouse)
+    } catch {
+        windowClassUnderMouse := ""
+        windowProcessUnderMouse := ""
+    }
     SmoothingWindowsReset()
     SetTimer(TimerScroll, refreshInterval)
     SetTimer(TimerWheel, refreshInterval)
+    if (changeCursor and cursorIcon != 0) {
+        SetSystemCursor(cursorIcon)
+        cursorWasChanged := true
+    }
+}
+
+; Change the cursor to the scrolling cursor (if scrolling is active).
+ScrollingShowCursor() {
+    global cursorWasChanged
+    if (active and cursorIcon != 0 and !cursorWasChanged) {
+        SetSystemCursor(cursorIcon)
+        cursorWasChanged := true
+    }
 }
 
 ; Unfreeze the cursor and stop generating scroll inputs.
 ScrollingDeactivate() {
     global active := 0
     SetTimer(TimerScroll, 0)
-    SetTimer(TimerWheel, 0) 
+    SetTimer(TimerWheel, 0)
+    global cursorWasChanged
+    if (cursorWasChanged) {
+        SetSystemCursor("")
+        cursorWasChanged := false
+    }
 }
 
 ; Turn angle snapping on.
@@ -73,6 +100,8 @@ global cursorXMouseGetPos := 0
 global cursorYMouseGetPos := 0
 global windowUnderMouse := ""
 global controlUnderMouse := ""
+global windowClassUnderMouse := ""
+global windowProcessUnderMouse := ""
 
 ; Texture
 global sensitivity := IniRead("config.ini", "Texture", "sensitivity")
@@ -93,13 +122,14 @@ Loop smoothingWindowMaxSize {
 global snapOn := StrLower(IniRead("config.ini", "Axis Snapping", "snapOnByDefault")) = "true"
 global snapRatio := IniRead("config.ini", "Axis Snapping", "snapRatio")
 global snapThreshold := IniRead("config.ini", "Axis Snapping", "snapThreshold")
+global disableSnapFor := IniRead("config.ini", "Axis Snapping", "disableSnapFor", "")
 global snapState := 0
 global snapDeviation := 0.0
 
 ; Acceleration
 global accelerationOn := StrLower(IniRead("config.ini", "Acceleration", "accelerationOn")) = "true"
 accelerationBlend := IniRead("config.ini", "Acceleration", "accelerationBlend")
-accelerationScale := IniRead("config.ini", "Acceleration", "accelerationScale") 
+accelerationScale := IniRead("config.ini", "Acceleration", "accelerationScale")
 accelerationScale *= refreshInterval
 global accelerationP := accelerationBlend / accelerationScale
 global accelerationQ := accelerationBlend + 1
@@ -109,6 +139,13 @@ global accelerationR := accelerationScale
 global addShift := StrLower(IniRead("config.ini", "Modifier Emulation", "addShift")) = "true"
 global addCtrl := StrLower(IniRead("config.ini", "Modifier Emulation", "addCtrl")) = "true"
 global addAlt := StrLower(IniRead("config.ini", "Modifier Emulation", "addAlt")) = "true"
+
+; Cursor
+global cursorIcon := IniRead("config.ini", "Cursor", "cursorIcon", 0) + 0
+global cursorWasChanged := false
+
+; Behavior
+global blockLeftClick := StrLower(IniRead("config.ini", "Behavior", "blockLeftClick", "false")) = "true"
 
 ; Create mouse hook
 global hHook := DllCall("SetWindowsHookEx", "int", 14, "ptr", CallbackCreate(MouseHook, "Fast"), "ptr", 0, "uint", 0, "ptr")  ; WH_MOUSE_LL is 14
@@ -131,12 +168,21 @@ MouseHook(nCode, wParam, lParam)
     messageY         := NumGet(msllBuffer,  4,  "int")
     messageMouseData := NumGet(msllBuffer,  8, "uint")
     messageFlags     := NumGet(msllBuffer, 12, "uint")
-    
+
+    ; Ignore injected events (to prevent feedback loops when using mouse_event)
+    if (messageFlags & 0x1)
+        return DllCall("CallNextHookEx", "ptr", 0, "int", nCode, "ptr", wParam, "ptr", lParam)
+
     ; If user isn't pressing the hotkey, store cursor position for later
     if (not active) {
         global cursorX := messageX
         global cursorY := messageY
         return DllCall("CallNextHookEx", "ptr", 0, "int", nCode, "ptr", wParam, "ptr", lParam)
+    }
+
+    ; Block left click if configured
+    if (blockLeftClick and (wParam = 0x0201 or wParam = 0x0202)) {
+        return 1
     }
 
     ; Handle mouse movements
@@ -162,6 +208,7 @@ MouseHook(nCode, wParam, lParam)
 }
 
 RemoveMouseHook(ExitReason, ExitCode) {
+    SetSystemCursor("")
     if (hHook)
         DllCall("UnhookWindowsHookEx", "ptr", hHook)
 }
@@ -171,6 +218,14 @@ RemoveMouseHook(ExitReason, ExitCode) {
 ; =============================================================================
 
 SendWheel(deltaH, deltaV) {
+    if (windowClassUnderMouse = "XamlExplorerHostIslandWindow" or windowClassUnderMouse = "Open With" or windowClassUnderMouse = "WinUIDesktopWin32WindowClass" or windowClassUnderMouse = "ApplicationFrameWindow" or windowClassUnderMouse = "Windows.UI.Core.CoreWindow" or windowClassUnderMouse = "ControlCenterWindow" or windowClassUnderMouse = "Xaml_WindowedPopupClass") {
+        if (deltaV != 0)
+            DllCall("mouse_event", "uint", 0x0800, "int", 0, "int", 0, "uint", deltaV, "int", 0)
+        if (deltaH != 0)
+            DllCall("mouse_event", "uint", 0x1000, "int", 0, "int", 0, "uint", deltaH, "int", 0)
+        return
+    }
+
     lowOrderX := cursorXMouseGetPos & 0xFFFF
     highOrderY := cursorYMouseGetPos & 0xFFFF
     if (controlUnderMouse != "") {
@@ -187,6 +242,14 @@ SendWheel(deltaH, deltaV) {
 }
 
 SendWheelWithModifiers(deltaH, deltaV, shift, ctrl, alt) {
+    if (windowClassUnderMouse = "XamlExplorerHostIslandWindow" or windowClassUnderMouse = "Open With" or windowClassUnderMouse = "WinUIDesktopWin32WindowClass" or windowClassUnderMouse = "ApplicationFrameWindow" or windowClassUnderMouse = "Windows.UI.Core.CoreWindow" or windowClassUnderMouse = "ControlCenterWindow" or windowClassUnderMouse = "Xaml_WindowedPopupClass") {
+        if (deltaV != 0)
+            DllCall("mouse_event", "uint", 0x0800, "int", 0, "int", 0, "uint", deltaV, "int", 0)
+        if (deltaH != 0)
+            DllCall("mouse_event", "uint", 0x1000, "int", 0, "int", 0, "uint", deltaH, "int", 0)
+        return
+    }
+
     lowOrderX := cursorXMouseGetPos & 0xFFFF
     highOrderY := cursorYMouseGetPos & 0xFFFF
     modifiers := 0x00
@@ -275,7 +338,17 @@ TimerScroll() {
     global accumulatorY := 0
 
     ; Apply angle snapping
-    if (snapOn) {
+    shouldSnap := snapOn
+    if (shouldSnap and disableSnapFor != "") {
+        Loop Parse, disableSnapFor, "," {
+            if (WinActive(Trim(A_LoopField))) {
+                shouldSnap := false
+                break
+            }
+        }
+    }
+
+    if (shouldSnap) {
         if (snapState = 0) {  ; Snapping is on, but we haven't decided which axis to snap to yet
             if (Abs(smoothedX) > Abs(smoothedY)) {  ; Switch to X axis snap
                 smoothedY := 0
@@ -338,7 +411,7 @@ TimerScroll() {
     ; Apply sensitivity adjustment
     smoothedX *= sensitivity
     smoothedY *= sensitivity
-    
+
     ; Apply previous rounding errors, and save new rounding errors
     smoothedX += remainderX
     smoothedY += remainderY
@@ -351,3 +424,19 @@ TimerScroll() {
     SendWheel(roundedX, roundedY)
 }
 
+; =============================================================================
+; CURSOR FUNCTIONS
+; =============================================================================
+
+SetSystemCursor(CursorId := "") {
+    static SystemCursors := [32512, 32513, 32514, 32515, 32516, 32642, 32643, 32644, 32645, 32646, 32648, 32649, 32650, 32651]
+    if (CursorId = "") {
+        return DllCall("SystemParametersInfo", "UInt", 0x57, "UInt", 0, "Ptr", 0, "UInt", 0)
+    }
+
+    hCursor := DllCall("LoadCursor", "Ptr", 0, "Ptr", CursorId, "Ptr")
+    for id in SystemCursors {
+        hCopy := DllCall("CopyImage", "Ptr", hCursor, "UInt", 2, "Int", 0, "Int", 0, "UInt", 0, "Ptr")
+        DllCall("SetSystemCursor", "Ptr", hCopy, "Int", id)
+    }
+}
